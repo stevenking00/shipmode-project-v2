@@ -138,3 +138,31 @@ if (require.main === module) {
 }
 
 module.exports = { showDashboard, logSplit, logRollback, logGuardBlock };
+// Add deploy history section
+function getDeployHistory() {
+  const logPath = './shipmode/deploy.log';
+  if (!fs.existsSync(logPath)) return [];
+  const lines = fs.readFileSync(logPath, 'utf8').split('\n').filter(l => l.trim());
+  return lines.slice(-3).map(l => {
+    const [timestamp, branch, url] = l.split('|');
+    return { timestamp, branch, url };
+  });
+}
+// Insert into showDashboard() – we'll patch at the correct position
+const dashContent = fs.readFileSync('./shipmode/dashboard.js', 'utf8');
+if (!dashContent.includes('LAST 3 DEPLOYS')) {
+  const newSection = `
+console.log('🌐 LAST 3 DEPLOYS:');
+const deploys = getDeployHistory();
+if (deploys.length === 0) console.log('   (none)');
+else deploys.forEach(d => console.log(\`   \${d.timestamp.slice(0,10)}  \${d.branch.slice(0,30)}  \${d.url}\`));
+console.log();
+`;
+  // Insert after rollback section (find the line with 'LAST 3 ROLLBACKS' and insert after its console.log block)
+  const updated = dashContent.replace(
+    /(console\.log\(\);\n)(?=┌─)/,
+    `$1${newSection}`
+  );
+  fs.writeFileSync('./shipmode/dashboard.js', updated);
+  console.log('✅ Dashboard upgraded with deploy history');
+}

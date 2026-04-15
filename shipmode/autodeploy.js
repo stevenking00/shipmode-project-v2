@@ -1,74 +1,98 @@
-const { execSync } = require('child_process');
-const fs = require('fs');
-const path = require('path');
+const fs = require("fs");
+const https = require("https");
 
-// Vercel project settings – set these via env or config file
-const VERCEL_PROJECT_ID = process.env.VERCEL_PROJECT_ID || '';
-const VERCEL_ORG_ID = process.env.VERCEL_ORG_ID || '';
-const VERCEL_TOKEN = process.env.VERCEL_TOKEN || '';
-
-function getCurrentBranch() {
-  return execSync('git branch --show-current', { encoding: 'utf8' }).trim();
-}
-
-async function getPreviewUrl(branch) {
-  if (!VERCEL_TOKEN || !VERCEL_PROJECT_ID) {
-    console.log('⚠️ Vercel credentials missing. Set VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_ORG_ID');
-    return null;
-  }
-  try {
-    // Call Vercel API to get deployment list for this branch
-    const url = `https://api.vercel.com/v6/deployments?projectId=${VERCEL_PROJECT_ID}&teamId=${VERCEL_ORG_ID}&state=READY&limit=1&target=preview&branch=${encodeURIComponent(branch)}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${VERCEL_TOKEN}` }
+function loadEnv() {
+  const envPath = './shipmode/.env';
+  if (fs.existsSync(envPath)) {
+    const env = fs.readFileSync(envPath, 'utf8');
+    env.split('\n').forEach(line => {
+      const [key, val] = line.split('=');
+      if (key && val && !key.startsWith('#')) {
+        process.env[key.trim()] = val.trim();
+      }
     });
-    const data = await res.json();
-    if (data.deployments && data.deployments.length > 0) {
-      return data.deployments[0].url; // e.g., shipmode-abc123.vercel.app
-    }
-    return null;
-  } catch (err) {
-    console.error('Failed to fetch preview URL:', err.message);
-    return null;
   }
 }
 
-async function recordDeploy(branch, url) {
-  const logPath = './shipmode/deploy.log';
-  const entry = `${new Date().toISOString()}|${branch}|${url || 'pending'}`;
-  fs.appendFileSync(logPath, entry + '\n');
-  console.log(`📝 Deploy recorded: ${branch} → ${url || 'pending'}`);
+async function getLatestDeploymentUrl(branch) {
+  loadEnv();
+  const { VERCEL_TOKEN, VERCEL_PROJECT_ID } = process.env;
+  
+  if (!VERCEL_TOKEN || !VERCEL_PROJECT_ID) {
+    return "Setup needed: add VERCEL_TOKEN and
+cd /storage/emulated/0/shipmprojectv2
+cat > shipmode/autodeploy.js << 'EOF'
+const fs = require("fs");
+const https = require("https");
+
+function loadEnv() {
+  const envPath = './shipmode/.env';
+  if (fs.existsSync(envPath)) {
+    const env = fs.readFileSync(envPath, 'utf8');
+    env.split('\n').forEach(line => {
+      const [key, val] = line.split('=');
+      if (key && val && !key.startsWith('#')) {
+        process.env[key.trim()] = val.trim();
+      }
+    });
+  }
 }
 
-async function deployAndLog() {
-  const branch = getCurrentBranch();
-  if (!branch.startsWith('shipmode/')) {
-    console.log(`⏭️ Not a shipmode branch (${branch}), skipping auto-deploy.`);
-    return;
+async function getLatestDeploymentUrl(branch) {
+  loadEnv();
+  const { VERCEL_TOKEN, VERCEL_PROJECT_ID } = process.env;
+  
+  if (!VERCEL_TOKEN || !VERCEL_PROJECT_ID) {
+    return "Setup needed: add VERCEL_TOKEN and VERCEL_PROJECT_ID to shipmode/.env";
   }
-  console.log(`🚀 Triggering Vercel deployment for ${branch}...`);
-  // Git push already happened – Vercel will automatically deploy if integration is set up.
-  // We just wait a few seconds and fetch the URL.
-  console.log('⏳ Waiting 10s for Vercel to start deployment...');
-  await new Promise(r => setTimeout(r, 10000));
-  let url = await getPreviewUrl(branch);
-  let attempts = 0;
-  while (!url && attempts < 6) {
-    console.log(`⏳ Waiting for deployment to become ready (attempt ${attempts+1}/6)...`);
-    await new Promise(r => setTimeout(r, 10000));
-    url = await getPreviewUrl(branch);
-    attempts++;
-  }
-  if (url) {
-    console.log(`✅ Preview URL: https://${url}`);
-  } else {
-    console.log('⚠️ Could not retrieve preview URL – check Vercel dashboard.');
-  }
-  await recordDeploy(branch, url);
+
+  return new Promise((resolve) => {
+    const options = {
+      hostname: 'api.vercel.com',
+      path: `/v6/deployments?projectId=${VERCEL_PROJECT_ID}&limit=10`,
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${VERCEL_TOKEN}` }
+    };
+
+    const req = https.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => data += chunk);
+      res.on('end', () => {
+        try {
+          const deps = JSON.parse(data).deployments;
+          const match = deps.find(d => d.gitSource && d.gitSource.ref === branch && d.readyState === 'READY');
+          if (match) {
+            resolve(`https://${match.url}`);
+          } else {
+            resolve("Deploying... wait 30s and run shipmode-dash");
+          }
+        } catch (e) {
+          resolve("Vercel API parse error");
+        }
+      });
+    });
+    
+    req.on('error', () => resolve("Vercel API error"));
+    req.setTimeout(5000, () => {
+      req.destroy();
+      resolve("Vercel API timeout");
+    });
+    req.end();
+  });
 }
 
-if (require.main === module) {
-  deployAndLog().catch(console.error);
+async function autoDeploy(remoteBranch) {
+  console.log("\n[AUTO-DEPLOY ENGINE]");
+  console.log(`Checking Vercel for branch: ${remoteBranch}`);
+  
+  const url = await getLatestDeploymentUrl(remoteBranch);
+  console.log(`Preview URL: ${url}`);
+  
+  // Log for dashboard
+  const logLine = `${new Date().toISOString()}|${remoteBranch}|${url}`;
+  fs.appendFileSync('./shipmode/deploy.log', logLine + '\n');
+  
+  return { deployed: true, url, branch: remoteBranch };
 }
 
-module.exports = { deployAndLog, getPreviewUrl };
+module.exports = { autoDeploy };

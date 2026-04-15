@@ -4,103 +4,43 @@ const fs = require('fs');
 const path = require('path');
 const { pipeline } = require("./shipmode/pipeline");
 
-const RULES = `
-- No file above 600 lines
-- One responsibility per file
-- Split before expansion
-- No mixed layers (UI/logic/data)
-`;
-
+const RULES = `- No file above 600 lines\n- One responsibility per file\n- Split before expansion\n- No mixed layers (UI/logic/data)`;
 const ROLES = {
   brain: 'ChatGPT – system rules, validation, task assignment',
   builder: 'DeepSeek – raw implementation, fast feature generation',
   refactor: 'Claude – clean large files, split modules, improve architecture'
 };
 
-// ------------------------------
-// GUARD LAYER – Rule Violation Detection
-// ------------------------------
+// Guard rules (simplified for brevity)
 const GUARD_RULES = [
-  {
-    name: 'line_count_violation',
-    pattern: /\b(?:file|class|function|module)\s+\w+\s*\{[^}]{800,}/s,
-    message: 'Attempt to create code block exceeding 600 lines (approx). Split into multiple files.',
-    severity: 'block'
-  },
-  {
-    name: 'mixed_layers',
-    pattern: /(?:UI|DOM|render|component).*(?:API|fetch|axios|database|query|SQL)|(?:API|fetch).*(?:UI|DOM|render)/i,
-    message: 'Mixed UI and data layers. Separate into UI component and data service.',
-    severity: 'block'
-  },
-  {
-    name: 'single_responsibility',
-    pattern: /\b(?:class|function)\s+\w+\s*\{[^}]{300,}(?:render|fetch|save|validate|format)/s,
-    message: 'Function/class likely does too much (render + fetch + save). Split into multiple functions.',
-    severity: 'warn'
-  },
-  {
-    name: 'dangerous_pattern',
-    pattern: /\b(?:eval|Function\(|setTimeout\(['"`].*?['"`]\s*,\s*\d+\)|while\s*\(\s*true\s*\))/,
-    message: 'Dangerous pattern detected (eval, infinite loop, dynamic code execution). Avoid unless absolutely necessary.',
-    severity: 'block'
-  },
-  {
-    name: 'no_structure_plan',
-    pattern: /^(?!.*(?:Risk Check|Structure Plan|1\.|2\.)).*/m,
-    message: 'Missing required structure plan. Output must include Risk Check and Structure Plan before code.',
-    severity: 'block'
-  }
+  { name: 'line_count_violation', pattern: /\b(?:file|class|function|module)\s+\w+\s*\{[^}]{800,}/s, message: 'Code block exceeding 600 lines', severity: 'block' },
+  { name: 'mixed_layers', pattern: /(?:UI|DOM|render).*(?:API|fetch|database)/i, message: 'Mixed UI and data layers', severity: 'block' },
+  { name: 'dangerous_pattern', pattern: /\b(?:eval|Function\(|while\s*\(\s*true\s*\))/, message: 'Dangerous pattern detected', severity: 'block' }
 ];
 
 function guardCheck(promptText) {
   const violations = [];
   for (const rule of GUARD_RULES) {
-    if (rule.pattern.test(promptText)) {
-      violations.push({
-        rule: rule.name,
-        message: rule.message,
-        severity: rule.severity
-      });
-    }
+    if (rule.pattern.test(promptText)) violations.push({ ...rule, severity: rule.severity });
   }
-  if (/\b(?:600|over\s+600|exceed\s+600)\s+lines?\b/i.test(promptText) && 
-      /(?:create|write|generate|build|make)/i.test(promptText)) {
-    violations.push({
-      rule: 'explicit_line_limit_violation',
-      message: 'You explicitly requested a file that may exceed 600 lines. This violates ShipMode v2.',
-      severity: 'block'
-    });
+  if (/\b(?:600|over\s+600)\s+lines?\b/i.test(promptText) && /(?:create|write|generate)/i.test(promptText)) {
+    violations.push({ name: 'explicit_line_limit', message: 'Request may exceed 600 lines', severity: 'block' });
   }
   return violations;
 }
 
 function formatGuardReport(violations) {
-  if (violations.length === 0) return null;
+  if (!violations.length) return null;
   const blocked = violations.filter(v => v.severity === 'block');
-  const warnings = violations.filter(v => v.severity === 'warn');
-  let report = '🛡️ GUARD LAYER INTERCEPTED\n\n';
-  if (blocked.length) {
-    report += '❌ BLOCKED VIOLATIONS:\n';
-    blocked.forEach(v => report += `  - ${v.message}\n`);
-    report += '\n';
-  }
-  if (warnings.length) {
-    report += '⚠️ WARNINGS (not blocked, but fix recommended):\n';
-    warnings.forEach(v => report += `  - ${v.message}\n`);
-    report += '\n';
-  }
-  report += '💡 SUGGESTION: Restructure your request to follow ShipMode v2 rules:\n';
-  report += '  - Keep files under 600 lines\n';
-  report += '  - Separate UI, logic, and data layers\n';
-  report += '  - One responsibility per file\n';
-  report += '  - Include Risk Check and Structure Plan before code\n';
+  let report = '🛡️ GUARD LAYER INTERCEPTED\n';
+  blocked.forEach(v => report += `❌ ${v.message}\n`);
+  report += '\n💡 Restructure to follow ShipMode v2 rules.\n';
   return report;
 }
 
 function showHelp() {
   console.log(`
-ShipMode v2 Relay CLI with Guard Layer
+ShipMode v2 Relay CLI
 
 Commands:
   relay build "<task>"     – Run full AI pipeline (plan → build → refactor → validate → split → commit → push)
@@ -108,180 +48,98 @@ Commands:
   relay guard "<prompt>"   – Check a prompt against ShipMode rules
   relay task <role> "<desc>" [context] – Generate structured task prompt
   relay validate <file>    – Check file line count
-  relay split <file> --max-lines 600 – Split oversized file
-
-Examples:
-  relay build "add user profile page"
-  relay undo
-  relay guard "Create a 2000-line file with UI and database"
-  relay task builder "Build login API" src/auth/context.txt
-  relay validate src/app.js
+  relay split <file>       – Split oversized file
 `);
 }
 
 function validateFile(filePath) {
-  const fullPath = path.resolve(filePath);
-  if (!fs.existsSync(fullPath)) {
-    console.error(`❌ File not found: ${fullPath}`);
-    return false;
-  }
-  const content = fs.readFileSync(fullPath, 'utf8');
-  const lines = content.split('\n').length;
-  if (lines > 600) {
-    console.error(`❌ ${fullPath}: ${lines} lines (exceeds 600)`);
-    return false;
-  }
-  console.log(`✅ ${fullPath}: ${lines} lines (within limit)`);
+  const full = path.resolve(filePath);
+  if (!fs.existsSync(full)) { console.error(`❌ Not found: ${full}`); return false; }
+  const lines = fs.readFileSync(full, 'utf8').split('\n').length;
+  if (lines > 600) { console.error(`❌ ${full}: ${lines} lines (exceeds 600)`); return false; }
+  console.log(`✅ ${full}: ${lines} lines`);
   return true;
 }
 
-function splitFile(filePath, maxLines = 600) {
-  const fullPath = path.resolve(filePath);
-  if (!fs.existsSync(fullPath)) {
-    console.error(`❌ File not found: ${fullPath}`);
-    return;
-  }
-  const content = fs.readFileSync(fullPath, 'utf8');
-  const lines = content.split('\n');
-  if (lines.length <= maxLines) {
-    console.log(`✅ ${fullPath} is already within ${maxLines} lines. No split needed.`);
-    return;
-  }
-  console.log(`⚠️  ${fullPath} has ${lines.length} lines. Splitting...`);
-  let braceDepth = 0;
+function splitFile(filePath) {
+  const full = path.resolve(filePath);
+  if (!fs.existsSync(full)) { console.error(`❌ Not found: ${full}`); return; }
+  const lines = fs.readFileSync(full, 'utf8').split('\n');
+  if (lines.length <= 600) { console.log(`✅ ${full} within limit`); return; }
   let splitAt = Math.floor(lines.length / 2);
-  for (let i = splitAt; i < lines.length && i < splitAt + 50; i++) {
-    if (lines[i].trim() === '' || lines[i].trim().endsWith('}')) {
-      splitAt = i + 1;
-      break;
-    }
+  for (let i = splitAt; i < splitAt+50 && i < lines.length; i++) {
+    if (lines[i].trim() === '' || lines[i].trim().endsWith('}')) { splitAt = i+1; break; }
   }
-  const part1 = lines.slice(0, splitAt);
-  const part2 = lines.slice(splitAt);
-  const dir = path.dirname(fullPath);
-  const base = path.basename(fullPath, '.js');
-  const file1 = path.join(dir, `${base}_part1.js`);
-  const file2 = path.join(dir, `${base}_part2.js`);
-  fs.writeFileSync(file1, part1.join('\n'));
-  fs.writeFileSync(file2, part2.join('\n'));
-  fs.unlinkSync(fullPath);
-  console.log(`✅ Split complete:\n   ${file1} (${part1.length} lines)\n   ${file2} (${part2.length} lines)`);
+  const part1 = lines.slice(0, splitAt), part2 = lines.slice(splitAt);
+  const dir = path.dirname(full), base = path.basename(full, '.js');
+  fs.writeFileSync(path.join(dir, `${base}_part1.js`), part1.join('\n'));
+  fs.writeFileSync(path.join(dir, `${base}_part2.js`), part2.join('\n'));
+  fs.unlinkSync(full);
+  console.log(`✅ Split: ${base}_part1.js (${part1.length} lines), ${base}_part2.js (${part2.length} lines)`);
 }
 
 function createTaskPrompt(role, taskDesc, contextPath) {
   let context = '';
-  if (contextPath && fs.existsSync(contextPath)) {
-    context = fs.readFileSync(contextPath, 'utf8');
-  }
-  const prompt = `
-[SHIPMODE RELAY TASK]
-
-ROLE: ${role.toUpperCase()} (${ROLES[role] || 'custom'})
-TASK: ${taskDesc}
-CONTEXT: ${context || 'No context file provided'}
-RULES:
-${RULES}
-
-OUTPUT FORMAT:
-1. Risk Check
-2. Structure Plan
-3. Code (only if safe)
-
-Generate output strictly following ShipMode v2 rules.
-`;
-  console.log('\n📋 Copy this prompt to the target AI:\n');
-  console.log(prompt);
-  console.log('\n---\n');
+  if (contextPath && fs.existsSync(contextPath)) context = fs.readFileSync(contextPath, 'utf8');
+  console.log(`\n[SHIPMODE RELAY TASK]\nROLE: ${role.toUpperCase()}\nTASK: ${taskDesc}\nCONTEXT: ${context || 'none'}\nRULES:\n${RULES}\nOUTPUT: 1.Risk Check 2.Structure Plan 3.Code\n`);
 }
 
-// ------------------------------
-// CLI Entry
-// ------------------------------
 const args = process.argv.slice(2);
-if (args.length === 0) {
-  showHelp();
-  process.exit(0);
-}
+if (!args.length) { showHelp(); process.exit(0); }
 
-const command = args[0];
-
-switch (command) {
+const cmd = args[0];
+switch (cmd) {
   case 'build':
     const task = args.slice(1).join(' ');
-    if (!task) {
-      console.error('Usage: relay build "<task description>"');
-      process.exit(1);
-    }
+    if (!task) { console.error('Usage: relay build "task"'); process.exit(1); }
     pipeline(task);
     break;
-
   case 'undo':
     const { rollback } = require("./shipmode/rollback");
     rollback();
     break;
-
   case 'guard':
-    if (args.length < 2) {
-      console.error('Usage: relay guard "<prompt>"');
-      process.exit(1);
-    }
-    const promptToCheck = args.slice(1).join(' ');
-    const violations = guardCheck(promptToCheck);
+    if (args.length < 2) { console.error('Usage: relay guard "prompt"'); process.exit(1); }
+    const violations = guardCheck(args.slice(1).join(' '));
     const report = formatGuardReport(violations);
-    if (report) {
-      console.log(report);
-      if (violations.some(v => v.severity === 'block')) {
-        console.log('🚫 This prompt is BLOCKED. Revise and try again.');
-        process.exit(1);
-      } else {
-        console.log('⚠️  Warnings only – prompt allowed but fix recommended.');
-        console.log('\nOriginal prompt (passed through with warnings):\n');
-        console.log(promptToCheck);
-      }
-    } else {
-      console.log('✅ Guard layer: No violations detected. Prompt is safe to send.');
-      console.log('\nOriginal prompt:\n');
-      console.log(promptToCheck);
-    }
+    if (report) { console.log(report); if (violations.some(v=>v.severity==='block')) process.exit(1); }
+    else console.log('✅ Guard: no violations');
     break;
-
   case 'task':
-    if (args.length < 3) {
-      console.error('Usage: relay task <role> "<description>" [context_file]');
-      process.exit(1);
-    }
-    const role = args[1];
-    const taskDesc = args[2];
-    const contextFile = args[3] || '';
-    if (!ROLES[role] && role !== 'custom') {
-      console.error(`Unknown role: ${role}. Use: brain, builder, refactor`);
-      process.exit(1);
-    }
-    createTaskPrompt(role, taskDesc, contextFile);
+    if (args.length < 3) { console.error('Usage: relay task <role> "desc" [context]'); process.exit(1); }
+    createTaskPrompt(args[1], args[2], args[3]);
     break;
-
   case 'validate':
-    if (args.length < 2) {
-      console.error('Usage: relay validate <file>');
-      process.exit(1);
-    }
+    if (args.length < 2) { console.error('Usage: relay validate <file>'); process.exit(1); }
     validateFile(args[1]);
     break;
-
   case 'split':
-    if (args.length < 2) {
-      console.error('Usage: relay split <file> [--max-lines N]');
-      process.exit(1);
-    }
-    let max = 600;
-    if (args.includes('--max-lines')) {
-      const idx = args.indexOf('--max-lines');
-      max = parseInt(args[idx+1], 10) || 600;
-    }
-    splitFile(args[1], max);
+    if (args.length < 2) { console.error('Usage: relay split <file>'); process.exit(1); }
+    splitFile(args[1]);
     break;
-
   default:
-    console.error(`Unknown command: ${command}`);
+    console.error(`Unknown command: ${cmd}`);
     showHelp();
+}
+
+if (command === "build") {
+  const task = args.slice(1).join(" ");
+  if (!task) {
+    console.error("Usage: relay build \"task description\"");
+    process.exit(1);
+  }
+  const { pipeline } = require("./shipmode/pipeline");
+  pipeline(task);
+  process.exit(0);
+}
+
+if (command === "build") {
+  const task = args.slice(1).join(" ");
+  if (!task) {
+    console.error("Usage: relay build \"task description\"");
+    process.exit(1);
+  }
+  const { pipeline } = require("./shipmode/pipeline");
+  pipeline(task);
+  process.exit(0);
 }

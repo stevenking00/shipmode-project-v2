@@ -27,7 +27,7 @@ function refactor() {
 
 function validate() {
   console.log("\n[VALIDATION]");
-  const output = run("node src/shipmode/scan.js ./src");
+  const output = run("node shipmode/scan.js ./src");
   console.log(output);
   if (output.includes("FAIL") || output.includes("❌")) throw new Error("Validation failed");
 }

@@ -1,4 +1,4 @@
-# Plan for: test counter feature
+# Plan for: hello world test page
 
 1. Create UI component
 2. Add API route
