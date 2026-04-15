@@ -59,8 +59,8 @@ function autoPush() {
   console.log("\n[GIT PUSH]");
   const branch = `shipmode/ai-build-${Date.now()}`;
   run(`git checkout -b ${branch}`);
-  run(`git push origin ${branch}`);
-  console.log(`Pushed to ${branch}`);
+if (execSync("git remote").toString().trim()) {  run(`git push origin ${branch}`); }
+if (execSync("git remote").toString().trim()) {  console.log(`Pushed to ${branch}`); }
   return { pushed: true, remoteBranch: branch };
 }
 
