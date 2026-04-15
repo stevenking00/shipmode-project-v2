@@ -16,7 +16,17 @@ function plan(task) {
 
 function build(task) {
   console.log("\n[DEEPSEEK - BUILD]");
-  fs.writeFileSync("./src/generated_feature.js", `// ${task}\nexport default function Feature() { return null }`);
+  const timestamp = new Date().toISOString();
+  const content = `// ${task}\n// Generated at ${timestamp}\nexport default function Feature() { return null }`;
+  fs.writeFileSync("./src/generated_feature.js", content);
+  console.log("Generated src/generated_feature.js with timestamp");
+}
+  fs.writeFileSync("./src/generated_feature.js", content);
+  console.log("Generated src/generated_feature.js with timestamp");
+}
+  fs.writeFileSync("./src/generated_feature.js", content);
+  console.log("Generated src/generated_feature.js with timestamp");
+}
   console.log("Generated src/generated_feature.js");
 }
 
