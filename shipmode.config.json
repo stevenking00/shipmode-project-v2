@@ -1,0 +1,8 @@
+{
+  "projectRoot": "/storage/emulated/0/shipmprojectv2",
+  "rules": {
+    "maxLines": 600,
+    "singleResponsibility": true,
+    "splitBeforeExpand": true
+  }
+}
