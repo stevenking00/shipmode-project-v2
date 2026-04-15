@@ -27,14 +27,14 @@ function refactor() {
 
 function validate() {
   console.log("\n[VALIDATION]");
-  const output = run("node shipmode/scan.js ./src");
+  const output = run("node src/shipmode/scan.js ./src");
   console.log(output);
   if (output.includes("FAIL") || output.includes("❌")) throw new Error("Validation failed");
 }
 
 function runSplitIfNeeded() {
   console.log("\n[INTELLIGENT SPLIT]");
-  const splitOutput = run("node shipmode/autosplit.js ./src");
+  const splitOutput = run("node shipmode/autosplit.js .");
   console.log(splitOutput);
 }
 
@@ -57,14 +57,23 @@ function autoCommit(task) {
 
 function autoPush() {
   console.log("\n[GIT PUSH]");
+  // Check if remote exists
+  let remote;
+  try {
+    remote = run("git remote").trim();
+  } catch { remote = ""; }
+  if (!remote) {
+    console.log("⚠️ No git remote configured. Skipping push.");
+    return { pushed: false, remoteBranch: null };
+  }
   const branch = `shipmode/ai-build-${Date.now()}`;
   run(`git checkout -b ${branch}`);
-if (execSync("git remote").toString().trim()) {  run(`git push origin ${branch}`); }
-if (execSync("git remote").toString().trim()) {  console.log(`Pushed to ${branch}`); }
+  run(`git push origin ${branch}`);
+  console.log(`Pushed to ${branch}`);
   return { pushed: true, remoteBranch: branch };
 }
 
-function pipeline(task) {
+async function pipeline(task) {
   console.log(`\n🚀 PIPELINE START: "${task}"`);
   try {
     plan(task);
@@ -77,10 +86,17 @@ function pipeline(task) {
       console.log("⛔ No changes produced. Aborting.");
       return;
     }
-    const pushResult = autoPush(task);
-    console.log("\n🚀 PIPELINE COMPLETE");
+    const pushResult = autoPush();
     if (pushResult.pushed) {
-      console.log(`Preview URL: https://vercel.com/your-project/${pushResult.remoteBranch}`);
+      const { autoDeploy } = require("./autodeploy");
+      const deployResult = await autoDeploy(pushResult.remoteBranch);
+      console.log(`\n🌐 LIVE: ${deployResult.url}`);
+    }
+    if (pushResult.pushed) {
+      console.log(`\n✅ Pipeline complete. Deploy will happen automatically on Vercel.`);
+      console.log(`Check dashboard for preview URL in ~1 minute.`);
+    } else {
+      console.log(`\n✅ Pipeline complete (local only). No remote push.`);
     }
   } catch (e) {
     console.log(`\n❌ PIPELINE FAILED: ${e.message}`);
